@@ -19,6 +19,7 @@ import {
 	getHighActivityUrls,
 	clearUrlExpansionCache,
 	flushCacheReport,
+	sendScheduledDigests,
 } from "@sill/links";
 
 // Constants
@@ -27,6 +28,7 @@ const JOB_TIMEOUT_MS = 3 * 60 * 1000; // 3 minutes
 const CLOUDFLARE_RATE_LIMIT_MS = 1000; // 1 second between URL scrapes (Cloudflare requirement)
 const QUEUE_POLL_INTERVAL_MS = 10 * 1000; // 10 seconds between batches
 const SLOW_QUEUE_DELAY_MS = 120 * 1000; // 2 minute delay when few users
+const DIGEST_CHECK_INTERVAL_MS = 60 * 1000; // 1 minute between digest dispatch checks
 
 type JobResult =
 	| { status: "success"; duration: number }
@@ -34,6 +36,32 @@ type JobResult =
 
 // Graceful shutdown support
 let isShuttingDown = false;
+
+// Track the last time we dispatched scheduled digests so we don't run
+// the check on every 10-second poll of the main queue loop.
+let lastDigestCheck = 0;
+
+/**
+ * Dispatches any scheduled digests whose time matches the current UTC
+ * hour. Runs at most once every DIGEST_CHECK_INTERVAL_MS. The sender
+ * itself dedupes per-user within the hour, so this is safe to invoke
+ * more often than strictly required.
+ */
+async function dispatchScheduledDigests(): Promise<void> {
+	const now = Date.now();
+	if (now - lastDigestCheck < DIGEST_CHECK_INTERVAL_MS) return;
+	lastDigestCheck = now;
+	try {
+		const result = await sendScheduledDigests();
+		if (result.sent > 0 || result.errors > 0) {
+			console.log(
+				`[Digests] sent=${result.sent}, skipped=${result.skipped}, errors=${result.errors}`,
+			);
+		}
+	} catch (error) {
+		console.error("[Digests] Error running scheduled digests:", error);
+	}
+}
 
 process.on("SIGTERM", () => {
 	console.log("[Queue] Received SIGTERM, shutting down gracefully...");
@@ -239,6 +267,8 @@ async function processQueue() {
 
 	while (!isShuttingDown) {
 		try {
+			await dispatchScheduledDigests();
+
 			const jobs = await dequeueJobs(BATCH_SIZE);
 
 			if (jobs.length > 0) {

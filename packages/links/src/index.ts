@@ -45,3 +45,7 @@ export { processNotificationGroup } from "./notifications.js";
 export { sendPushNotification } from "./push.js";
 export { clearUrlExpansionCache } from "./normalizeLink.js";
 export { flushCacheReport } from "./cache-report.js";
+export {
+  sendScheduledDigests,
+  type DigestSendResult,
+} from "./digest-sender.js";
