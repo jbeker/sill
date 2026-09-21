@@ -1,6 +1,6 @@
 services:
   db:
-    image: postgres:latest
+    image: postgres:18
     volumes:
       - sill_postgres_db:/var/lib/postgresql/data
     environment:
@@ -25,7 +25,7 @@ services:
   
   pgbouncer:
     container_name: pgbouncer
-    image: edoburu/pgbouncer:latest
+    image: edoburu/pgbouncer:v1.25.2-p0
     environment:
       - DB_USER=postgres
       - DB_PASSWORD=postgres

@@ -1,6 +1,6 @@
 services:
   traefik:
-    image: traefik:v3.2.0
+    image: traefik:v3.7.13
     command:
       - "--api.dashboard=true"
       - "--providers.docker=true"
@@ -29,7 +29,7 @@ services:
       - "traefik.http.middlewares.auth.basicauth.users=${TRAEFIK_DASHBOARD_AUTH}"
 
   db:
-    image: postgres:alpine
+    image: postgres:18-alpine
     container_name: postgres_db
     shm_size: 20gb
     volumes:
@@ -59,7 +59,7 @@ services:
 
   pgbouncer:
     container_name: pgbouncer
-    image: edoburu/pgbouncer:latest
+    image: edoburu/pgbouncer:v1.25.2-p0
     environment:
       - DB_USER=${POSTGRES_USER:-postgres}
       - DB_PASSWORD=${POSTGRES_PASSWORD:-postgres}
@@ -160,7 +160,7 @@ services:
       - net
 
   dozzle:
-    image: amir20/dozzle:latest
+    image: amir20/dozzle:v11.1.1
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
       - ./dozzle/data:/data
