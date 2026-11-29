@@ -1,11 +1,11 @@
 # Dockerfile for web package in monorepo
-ARG NODE_VERSION=24.22.3
+ARG NODE_VERSION=26.13.1
 FROM node:${NODE_VERSION}-slim AS base
 
 # Enable pnpm at the version pinned in package.json's packageManager field
 WORKDIR /app
 COPY package.json ./
-RUN corepack enable && corepack prepare --activate
+RUN npm install -g "pnpm@$(node -p "require('./package.json').packageManager.split('@')[1]")"
 
 # Install dependencies
 FROM base AS deps
