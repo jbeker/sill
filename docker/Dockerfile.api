@@ -1,5 +1,5 @@
 # Dockerfile for API package in monorepo
-ARG NODE_VERSION=26.13.1
+ARG NODE_VERSION=26.15.0
 FROM node:${NODE_VERSION}-slim AS base
 
 # Enable pnpm at the version pinned in package.json's packageManager field
