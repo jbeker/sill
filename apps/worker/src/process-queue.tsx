@@ -13,6 +13,7 @@ import {
 	dequeueJobs,
 	enqueueJob,
 	processUrl,
+	type ScrapeTier,
 	updateBookmarkPosts,
 	processJob,
 	processNotificationGroup,
@@ -25,7 +26,13 @@ import {
 // Constants
 const MAX_ERRORS_PER_BATCH = 10;
 const JOB_TIMEOUT_MS = 3 * 60 * 1000; // 3 minutes
-const CLOUDFLARE_RATE_LIMIT_MS = 1000; // 1 second between URL scrapes (Cloudflare requirement)
+// Scraping runs against our own fetch path and headless browser, so the limit
+// is local capacity rather than a third-party quota. Keep it at or below the
+// browser's concurrency so the slow tier does not queue up behind itself.
+const SCRAPE_CONCURRENCY = (() => {
+	const configured = Number.parseInt(process.env.SCRAPE_CONCURRENCY ?? "");
+	return Number.isFinite(configured) && configured > 0 ? configured : 4;
+})();
 const QUEUE_POLL_INTERVAL_MS = 10 * 1000; // 10 seconds between batches
 const SLOW_QUEUE_DELAY_MS = 120 * 1000; // 2 minute delay when few users
 const DIGEST_CHECK_INTERVAL_MS = 60 * 1000; // 1 minute between digest dispatch checks
@@ -194,38 +201,53 @@ async function processBatch(
 }
 
 /**
+ * Scrapes URLs through a fixed pool of workers, tallying which tier each one
+ * came from. A failure on one URL never stops the batch.
+ */
+async function scrapeUrls(urls: string[]): Promise<Record<ScrapeTier, number>> {
+	const tiers: Record<ScrapeTier, number> = { fetch: 0, browser: 0, none: 0 };
+	const pending = [...urls];
+
+	const workers = Array.from(
+		{ length: Math.max(1, Math.min(SCRAPE_CONCURRENCY, pending.length)) },
+		async () => {
+			let url = pending.shift();
+			while (url !== undefined) {
+				try {
+					const { tier } = await processUrl(url);
+					tiers[tier] += 1;
+				} catch (error) {
+					console.error(`[SCRAPE] Failed to process ${url}:`, error);
+					tiers.none += 1;
+				}
+				url = pending.shift();
+			}
+		},
+	);
+
+	await Promise.all(workers);
+	return tiers;
+}
+
+/**
  * Handles idle queue state
  */
 async function handleIdleQueue(batchSize: number): Promise<void> {
 	// Refresh materialized view
 	await db.refreshMaterializedView(networkTopTenView);
 
-	// Scrape high-activity URLs with Cloudflare rate limiting
+	// Scrape high-activity URLs with a bounded worker pool
 	const highActivityUrls = await getHighActivityUrls();
 	if (highActivityUrls.length > 0) {
-		console.log(`[BROWSER RENDER] scraping ${highActivityUrls.length} urls`);
-
-		// Create promises with 1-second intervals between starts (Cloudflare requirement)
-		const promises = highActivityUrls.map(
-			(url, index) =>
-				new Promise((resolve) =>
-					setTimeout(
-						() =>
-							resolve(
-								processUrl(url).catch((error) => {
-									console.error(
-										`[BROWSER RENDER] Failed to process ${url}:`,
-										error,
-									);
-									return null;
-								}),
-							),
-						index * CLOUDFLARE_RATE_LIMIT_MS,
-					),
-				),
+		console.log(
+			`[SCRAPE] scraping ${highActivityUrls.length} urls at concurrency ${SCRAPE_CONCURRENCY}`,
 		);
+		const start = Date.now();
+		const tiers = await scrapeUrls(highActivityUrls);
 
-		await Promise.all(promises);
+		console.log(
+			`[SCRAPE] batch complete in ${Date.now() - start}ms — ${tiers.fetch} via fetch, ${tiers.browser} via browser, ${tiers.none} failed`,
+		);
 	}
 
 	const usersWithAccounts = await db.query.user.findMany({

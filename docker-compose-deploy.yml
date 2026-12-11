@@ -119,8 +119,11 @@ services:
     environment:
       - NODE_ENV=production
       - DATABASE_URL=postgresql://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@pgbouncer:5432/${POSTGRES_DB:-postgres}
+      - BROWSER_RENDER_URL=http://browserless:3000
+      - BROWSER_RENDER_TOKEN=${BROWSER_RENDER_TOKEN:-sill-local}
     depends_on:
       - pgbouncer
+      - browserless
     networks:
       - net
     restart: always
@@ -136,6 +139,26 @@ services:
         max-size: "50m"
         max-file: "6"
   
+  browserless:
+    image: ghcr.io/browserless/chromium:v2.66.0
+    environment:
+      - TOKEN=${BROWSER_RENDER_TOKEN:-sill-local}
+      - CONCURRENT=${BROWSERLESS_CONCURRENT:-4}
+      - QUEUED=${BROWSERLESS_QUEUED:-20}
+      - TIMEOUT=35000
+      # Recycle the browser periodically; long-lived Chromium leaks memory.
+      - MAX_SESSION_TIME=60000
+    networks:
+      - net
+    restart: always
+    # Chromium needs more than the default 64MB of shared memory.
+    shm_size: 1gb
+    logging:
+      driver: json-file
+      options:
+        max-size: "50m"
+        max-file: "3"
+
   worker:
     image: ghcr.io/tylerfisher/sill/worker:latest
     env_file:
@@ -145,11 +168,14 @@ services:
       - PROCESS_TYPE=worker
       - DATABASE_URL=postgresql://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@pgbouncer:5432/${POSTGRES_DB:-postgres}
       - APNS_KEY=/app/apns-key.p8
+      - BROWSER_RENDER_URL=http://browserless:3000
+      - BROWSER_RENDER_TOKEN=${BROWSER_RENDER_TOKEN:-sill-local}
     volumes:
       - ${APNS_KEY_FILE:-/dev/null}:/app/apns-key.p8:ro
     depends_on:
       - pgbouncer
       - api
+      - browserless
     restart: unless-stopped
     logging:
       driver: json-file

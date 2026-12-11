@@ -1,7 +1,6 @@
 import type { SuccessResult } from "open-graph-scraper-lite";
 import { useEffect, useState } from "react";
 import type { link } from "@sill/schema";
-import { extractHtmlMetadata, fetchHtmlViaProxy } from "~/utils/metadata";
 
 type LinkMetadata = Omit<typeof link.$inferSelect, "id" | "url" | "giftUrl">;
 
@@ -55,6 +54,11 @@ class FetchQueue {
 
 const globalFetchQueue = new FetchQueue();
 
+/**
+ * Fills in metadata for links that were never scraped, by asking our own
+ * server to fetch and parse the page. The scrape is persisted server side, so
+ * the next viewer of the same link gets it from the database.
+ */
 export function useClientMetadata({
   url,
   metadata,
@@ -70,58 +74,54 @@ export function useClientMetadata({
       return;
     }
 
+    let cancelled = false;
+
     const fetchClientMetadata = async () => {
       setIsLoading(true);
       setError(null);
 
       try {
         await globalFetchQueue.add(async () => {
-          const proxyUrl = `https://proxy.corsfix.com/?${url}`;
-          let html = await fetchHtmlViaProxy(proxyUrl);
+          if (cancelled) return;
 
-          if (!html) {
-            html = await fetchHtmlViaProxy(url);
+          const response = await fetch(
+            `/api/link/scrape?url=${encodeURIComponent(url)}`
+          );
 
-            if (!html) {
-              return;
-            }
+          if (!response.ok) {
+            setError(`Metadata request failed: ${response.status}`);
+            return;
           }
 
-          const extractedMetadata = await extractHtmlMetadata(html);
+          const result = (await response.json()) as {
+            metadata: LinkMetadata | null;
+            error: string | null;
+          };
 
-          if (extractedMetadata?.title) {
-            setClientMetadata(extractedMetadata);
+          if (cancelled) return;
 
-            try {
-              const formData = new FormData();
-              formData.append("url", url);
-              formData.append("metadata", JSON.stringify(extractedMetadata));
-
-              fetch("/api/link/update-metadata", {
-                method: "POST",
-                body: formData,
-              }).catch((apiError) => {
-                console.error(
-                  "Failed to update metadata in database:",
-                  apiError
-                );
-              });
-            } catch (apiError) {
-              console.error("Failed to update metadata in database:", apiError);
-            }
+          if (result.metadata?.title) {
+            setClientMetadata(result.metadata);
           } else {
-            setError("Could not extract metadata from HTML");
+            setError(result.error || "Could not extract metadata");
           }
         });
       } catch (err) {
+        if (cancelled) return;
         setError(err instanceof Error ? err.message : "Unknown error");
         console.error("Client metadata fetch error:", err);
       } finally {
-        setIsLoading(false);
+        if (!cancelled) {
+          setIsLoading(false);
+        }
       }
     };
 
     fetchClientMetadata();
+
+    return () => {
+      cancelled = true;
+    };
   }, [url, metadata]);
 
   return {

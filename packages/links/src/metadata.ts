@@ -2,26 +2,11 @@ import ogs, { type SuccessResult } from "open-graph-scraper-lite";
 import { z } from "zod";
 import { db, link, linkPostDenormalized } from "@sill/schema";
 import { and, count, eq, gte, ilike, not, sql } from "drizzle-orm";
-import { renderPageContent } from "./cloudflare.js";
-
-export async function fetchHtmlViaProxy(url: string): Promise<string | null> {
-  try {
-    const response = await fetch(url);
-
-    if (!response.ok) {
-      const text = await response.text();
-      console.warn(
-        `[BROWSER RENDER] Failed to fetch ${url}: ${response.status}`
-      );
-      return null;
-    }
-
-    return response.text();
-  } catch (error) {
-    console.warn(`[BROWSER RENDER] Error fetching ${url}:`, error);
-    return null;
-  }
-}
+import {
+  isBrowserRenderConfigured,
+  renderPageContent,
+} from "./browser-render.js";
+import { fetchHtml } from "./fetch-html.js";
 
 const NewsArticleSchema = z.object({
   "@type": z.union([z.literal("NewsArticle"), z.literal("Article")]),
@@ -390,49 +375,85 @@ async function updateLinkMetadata(
 }
 
 /**
- * Processes a URL to fetch and store metadata.
- * First tries Cloudflare browser rendering, falls back to direct fetch if that fails.
- * Updates the link record in the database with extracted metadata.
+ * Which scraping tier produced a link's metadata, or "none" when none did.
  */
-export async function processUrl(url: string): Promise<void> {
-  const result = await renderPageContent({ url });
-  if (result.success) {
-    const metadata = await extractHtmlMetadata(result.html);
+export type ScrapeTier = "fetch" | "browser" | "none";
+
+export type LinkMetadata = Omit<
+  typeof link.$inferSelect,
+  "id" | "url" | "giftUrl"
+>;
+
+export interface ScrapeResult {
+  tier: ScrapeTier;
+  metadata: LinkMetadata | null;
+}
+
+export interface ProcessUrlOptions {
+  /**
+   * Whether to fall back to the headless browser. Background scraping sets
+   * this; interactive requests leave it off so that a page full of links
+   * cannot occupy every browser slot.
+   */
+  allowBrowser?: boolean;
+}
+
+/**
+ * Scrapes a URL's metadata, cheapest tier first.
+ *
+ * A plain fetch handles the majority of sites, since Open Graph tags are
+ * usually server rendered. Only when that yields nothing usable — a
+ * JavaScript-rendered page, or a bot wall — does the URL go to the headless
+ * browser, which is slower and has limited concurrency.
+ */
+async function scrapeUrlMetadata(
+  url: string,
+  allowBrowser: boolean
+): Promise<ScrapeResult> {
+  const html = await fetchHtml(url);
+  if (html) {
+    const metadata = await extractHtmlMetadata(html);
     if (metadata) {
-      await updateLinkMetadata(url, metadata);
-      console.log(
-        `[BROWSER RENDER] updated metadata from cloudflare for ${url}`,
-      );
-    } else {
-      const html = await fetchHtmlViaProxy(url);
-      if (html) {
-        const metadata = await extractHtmlMetadata(result.html);
-        if (metadata) {
-          await updateLinkMetadata(url, metadata);
-          console.log(
-            `[BROWSER RENDER] updated metadata from proxy for ${url}`,
-          );
-        } else {
-          await db
-            .update(link)
-            .set({ scraped: true })
-            .where(eq(link.url, url));
-          console.log(`[BROWSER RENDER] no metadata found for ${url}`);
-        }
-      } else {
-        await db
-          .update(link)
-          .set({ scraped: true })
-          .where(eq(link.url, url));
-      }
+      return { tier: "fetch", metadata };
     }
-  } else {
-    console.log("[BROWSER RENDER] error", url, result.error);
-    await db
-      .update(link)
-      .set({ scraped: true })
-      .where(eq(link.url, url));
   }
+
+  if (!allowBrowser || !isBrowserRenderConfigured()) {
+    return { tier: "none", metadata: null };
+  }
+
+  const rendered = await renderPageContent({ url });
+  if (!rendered.success) {
+    console.warn(`[SCRAPE] browser render failed for ${url}:`, rendered.error);
+    return { tier: "none", metadata: null };
+  }
+
+  const metadata = await extractHtmlMetadata(rendered.html);
+  return metadata ? { tier: "browser", metadata } : { tier: "none", metadata: null };
+}
+
+/**
+ * Scrapes a URL and persists whatever metadata was found to the link record.
+ *
+ * Marks the link scraped either way, so a URL that cannot be read is not
+ * retried on every idle pass.
+ */
+export async function processUrl(
+  url: string,
+  options: ProcessUrlOptions = {}
+): Promise<ScrapeResult> {
+  const { allowBrowser = true } = options;
+  const result = await scrapeUrlMetadata(url, allowBrowser);
+
+  if (result.metadata) {
+    await updateLinkMetadata(url, result.metadata);
+    console.log(`[SCRAPE] updated metadata via ${result.tier} tier for ${url}`);
+    return result;
+  }
+
+  await db.update(link).set({ scraped: true }).where(eq(link.url, url));
+  console.log(`[SCRAPE] no metadata found for ${url}`);
+  return result;
 }
 
 /**

@@ -27,12 +27,19 @@ export {
 } from "./links.js";
 export { dequeueJobs, enqueueJob, processJob } from "./queue.js";
 export {
-  fetchHtmlViaProxy,
   extractHtmlMetadata,
   processUrl,
+  type LinkMetadata,
+  type ProcessUrlOptions,
+  type ScrapeResult,
+  type ScrapeTier,
   getHighActivityUrls,
 } from "./metadata.js";
-export { renderPageContent } from "./cloudflare.js";
+export { fetchHtml } from "./fetch-html.js";
+export {
+  isBrowserRenderConfigured,
+  renderPageContent,
+} from "./browser-render.js";
 export {
   fetchLatestBookmarks,
   formatBookmark,

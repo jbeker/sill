@@ -93,8 +93,11 @@ services:
     environment:
       - NODE_ENV=production
       - DATABASE_URL=postgresql://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@pgbouncer:5432/${POSTGRES_DB:-postgres}
+      - BROWSER_RENDER_URL=http://browserless:3000
+      - BROWSER_RENDER_TOKEN=${BROWSER_RENDER_TOKEN:-sill-local}
     depends_on:
       - pgbouncer
+      - browserless
     networks:
       - net
     restart: always
@@ -102,7 +105,22 @@ services:
       - "traefik.enable=true"
       - "traefik.http.routers.api.rule=PathPrefix(`/api`)"
       - "traefik.http.services.api.loadbalancer.server.port=3001"
-  
+
+  browserless:
+    image: ghcr.io/browserless/chromium:v2.66.0
+    environment:
+      - TOKEN=${BROWSER_RENDER_TOKEN:-sill-local}
+      - CONCURRENT=${BROWSERLESS_CONCURRENT:-4}
+      - QUEUED=${BROWSERLESS_QUEUED:-20}
+      - TIMEOUT=35000
+      - MAX_SESSION_TIME=60000
+    ports:
+      - "3002:3000"  # Exposed for debugging the render path locally
+    networks:
+      - net
+    restart: always
+    shm_size: 1gb
+
   worker:
     build:
       context: .
@@ -112,9 +130,12 @@ services:
     environment:
       - NODE_ENV=production
       - DATABASE_URL=postgresql://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@pgbouncer:5432/${POSTGRES_DB:-postgres}
+      - BROWSER_RENDER_URL=http://browserless:3000
+      - BROWSER_RENDER_TOKEN=${BROWSER_RENDER_TOKEN:-sill-local}
     depends_on:
       - pgbouncer
       - api
+      - browserless
     restart: unless-stopped
     networks:
       - net

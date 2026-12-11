@@ -52,6 +52,27 @@ services:
     healthcheck:
       test: ['CMD', 'pg_isready', '-h', 'localhost']
 
+  # Headless browser for the second link-scraping tier. Set
+  # BROWSER_RENDER_URL=http://localhost:3002 in .env to use it in development.
+  browserless:
+    image: ghcr.io/browserless/chromium:v2.66.0
+    environment:
+      - TOKEN=${BROWSER_RENDER_TOKEN:-sill-local}
+      - CONCURRENT=${BROWSERLESS_CONCURRENT:-2}
+      - QUEUED=${BROWSERLESS_QUEUED:-10}
+      - TIMEOUT=35000
+      - MAX_SESSION_TIME=60000
+    ports:
+      - "3002:3000"
+    networks:
+      - net
+    shm_size: 1gb
+    logging:
+      driver: json-file
+      options:
+        max-size: "50m"
+        max-file: "3"
+
 volumes:
   sill_postgres_db:
 

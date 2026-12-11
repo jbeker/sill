@@ -12,6 +12,7 @@ import {
   fetchLinks,
   insertNewLinks,
   networkTopTen,
+  processUrl,
 } from "@sill/links";
 
 // Schema for filtering links
@@ -49,6 +50,11 @@ const UpdateMetadataSchema = z.object({
     topics: z.array(z.string()).nullable().optional(),
     metadata: z.record(z.unknown()).nullable().optional(),
   }),
+});
+
+// Schema for on-demand metadata scraping
+const ScrapeMetadataSchema = z.object({
+  url: z.string().url(),
 });
 
 // Schema for finding links by author
@@ -126,6 +132,43 @@ const links = new Hono()
       return c.json({ success: true, link: result[0] });
     } catch (error) {
       console.error("Update metadata error:", error);
+      return c.json({ error: "Internal server error" }, 500);
+    }
+  })
+  // GET /api/links/scrape - Scrape metadata for a link we already track
+  .get("/scrape", zValidator("query", ScrapeMetadataSchema), async (c) => {
+    const userId = await getUserIdFromSession(c.req.raw);
+
+    if (!userId) {
+      return c.json({ error: "Not authenticated" }, 401);
+    }
+
+    const { url } = c.req.valid("query");
+
+    // Only scrape URLs already in the link table. Without this the endpoint
+    // would make the server fetch any address a caller supplied.
+    const known = await db.query.link.findFirst({
+      where: eq(link.url, url),
+      columns: { url: true },
+    });
+
+    if (!known) {
+      return c.json({ error: "Link not found" }, 404);
+    }
+
+    try {
+      // Interactive requests use the fetch tier only. Rendering a whole
+      // feed's worth of links would starve the worker of browser slots;
+      // links that need a browser get picked up by the background scrape.
+      const { metadata } = await processUrl(url, { allowBrowser: false });
+
+      if (!metadata) {
+        return c.json({ error: "No metadata found" }, 404);
+      }
+
+      return c.json({ metadata });
+    } catch (error) {
+      console.error("Scrape metadata error:", error);
       return c.json({ error: "Internal server error" }, 500);
     }
   })

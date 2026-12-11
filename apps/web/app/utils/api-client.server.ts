@@ -1534,6 +1534,29 @@ export async function apiGetNetworkTopTen(request: Request) {
 /**
  * Update link metadata via API
  */
+/**
+ * Scrape metadata for a link on demand, server side.
+ * Returns null when the link is unknown or has no readable metadata.
+ */
+export async function apiScrapeLinkMetadata(request: Request, url: string) {
+  const client = createApiClient(request);
+  const response = await client.api.links.scrape.$get({
+    query: { url },
+  });
+
+  if (!response.ok) {
+    return null;
+  }
+
+  const json = await response.json();
+
+  if ("error" in json) {
+    return null;
+  }
+
+  return json.metadata;
+}
+
 export async function apiUpdateLinkMetadata(
   request: Request,
   data: {

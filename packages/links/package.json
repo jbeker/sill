@@ -36,7 +36,6 @@
     "@sill/auth": "workspace:*",
     "@sill/emails": "workspace:*",
     "@sill/schema": "workspace:*",
-    "cloudflare": "^4.4.1",
     "drizzle-orm": "^0.44.4",
     "masto": "^7.4.0",
     "open-graph-scraper-lite": "^2.1.0",
