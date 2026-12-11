@@ -145,14 +145,22 @@ services:
       - TOKEN=${BROWSER_RENDER_TOKEN:-sill-local}
       - CONCURRENT=${BROWSERLESS_CONCURRENT:-4}
       - QUEUED=${BROWSERLESS_QUEUED:-20}
+      # Per-session cap. browserless gives each request its own browser, so
+      # this doubles as the ceiling on any one render.
       - TIMEOUT=35000
-      # Recycle the browser periodically; long-lived Chromium leaks memory.
-      - MAX_SESSION_TIME=60000
     networks:
       - net
     restart: always
     # Chromium needs more than the default 64MB of shared memory.
     shm_size: 1gb
+    healthcheck:
+      test:
+        - "CMD-SHELL"
+        - 'curl -sf "http://localhost:3000/pressure?token=$$TOKEN" > /dev/null'
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 20s
     logging:
       driver: json-file
       options:

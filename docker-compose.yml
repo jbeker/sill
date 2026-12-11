@@ -61,7 +61,6 @@ services:
       - CONCURRENT=${BROWSERLESS_CONCURRENT:-2}
       - QUEUED=${BROWSERLESS_QUEUED:-10}
       - TIMEOUT=35000
-      - MAX_SESSION_TIME=60000
     ports:
       - "3002:3000"
     networks:

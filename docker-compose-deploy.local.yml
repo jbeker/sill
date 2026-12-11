@@ -113,7 +113,6 @@ services:
       - CONCURRENT=${BROWSERLESS_CONCURRENT:-4}
       - QUEUED=${BROWSERLESS_QUEUED:-20}
       - TIMEOUT=35000
-      - MAX_SESSION_TIME=60000
     ports:
       - "3002:3000"  # Exposed for debugging the render path locally
     networks:
